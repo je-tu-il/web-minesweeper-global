@@ -1,6 +1,6 @@
 export type UserRole = "user" | "admin";
 export type RoomStatus = "waiting" | "playing" | "finished";
-export type RoomMode = "solo" | "duel" | "turn-based" | "coop";
+export type RoomMode = "solo" | "duel" | "turn-based" | "coop" | "endless";
 export type CellMark = "flag" | "question" | null;
 export type CellStatus = "hidden" | "revealed";
 export type GameResult = "playing" | "won" | "lost";
@@ -82,7 +82,8 @@ export interface UserProfile {
     totalLosses: number;
     winStreak: number;
     bestWinStreak: number;
-    playTime?: number; // Temps de jeu total en secondes
+    playTime?: number;
+    bestEndlessLevel?: number; // Temps de jeu total en secondes
   };
   achievements: string[]; // IDs des succès débloqués
   friends: string[]; // UIDs des gens suivis
@@ -133,7 +134,11 @@ export interface RoomPlayer {
   flaggedCells?: string[];
   questionCells?: string[];
   explodedCellId?: string;
+  /** Manche pour laquelle le résultat a déjà été comptabilisé (évite les doublons au rechargement). */
+  recordedRound?: number;
 }
+
+export type RoomEndReason = "win" | "mine" | "surrender" | "timeout";
 
 export interface Room {
   roomId: string;
@@ -147,9 +152,36 @@ export interface Room {
   createdAt: number;
   maxPlayers: number;
   winner: string | null;
-  firstClick?: { x: number, y: number };
+  firstClick?: { x: number, y: number } | null;
   duelMode?: "shared" | "separate";
-  rematchProposal?: string; // UID du joueur qui propose
+  rematchProposal?: string | null; // UID du joueur qui propose
+  /** Numéro de manche : incrémenté à chaque nouvelle partie / revanche. Les états RTDB d'une autre manche sont ignorés. */
+  round?: number;
+  /** Début de la manche (ms) — sert au chrono partagé et à la reprise après F5. */
+  startedAt?: number | null;
+  finishedAt?: number | null;
+  endReason?: RoomEndReason | null;
+  /** UID du joueur qui a abandonné (le cas échéant). */
+  surrenderedBy?: string | null;
+  /** Mode endless : niveau courant (commence à 1). */
+  endlessLevel?: number;
+}
+
+/** État d'un joueur synchronisé en temps réel (RTDB liveRoom/{roomId}/state/{uid}). */
+export interface PlayerSyncState {
+  round?: number;
+  revealedCells?: string[];
+  flaggedCells?: string[];
+  questionCells?: string[];
+  explodedCellId?: string;
+}
+
+/** Grille d'un niveau du mode endless : s'agrandit et se densifie à chaque niveau. */
+export function endlessConfig(level: number): GridConfig {
+  const width = Math.min(30, 7 + level);
+  const height = Math.min(20, 7 + Math.floor(level * 0.7));
+  const density = Math.min(0.22, 0.11 + level * 0.01);
+  return { width, height, mines: Math.max(5, Math.round(width * height * density)) };
 }
 
 /* ── Leaderboard ── */

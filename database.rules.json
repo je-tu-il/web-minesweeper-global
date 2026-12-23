@@ -3,7 +3,7 @@
     "globalChat": {
       ".read": "auth != null",
       "$messageId": {
-        ".write": "auth != null && !data.exists() && newData.hasChildren(['sender', 'text', 'timestamp'])"
+        ".write": "auth != null && ((!data.exists() && newData.hasChildren(['sender', 'text', 'timestamp'])) || (data.exists() && !newData.exists() && (data.child('uid').val() === auth.uid || root.child('admins').child(auth.uid).exists())))"
       }
     },
     "privateChats": {
@@ -11,7 +11,25 @@
         ".read": "auth != null && $chatId.contains(auth.uid)",
         "messages": {
           "$messageId": {
-            ".write": "auth != null && $chatId.contains(auth.uid) && !data.exists() && newData.hasChildren(['sender', 'text', 'timestamp'])"
+            ".write": "auth != null && $chatId.contains(auth.uid) && ((!data.exists() && newData.hasChildren(['sender', 'text', 'timestamp'])) || (data.exists() && !newData.exists() && data.child('uid').val() === auth.uid))"
+          }
+        }
+      }
+    },
+    "userChats": {
+      "$uid": {
+        ".read": "auth != null && auth.uid == $uid",
+        "$chatId": {
+          ".write": "auth != null && $chatId.contains(auth.uid)"
+        }
+      }
+    },
+    "rooms": {
+      "$roomId": {
+        "chat": {
+          ".read": "auth != null",
+          "$messageId": {
+            ".write": "auth != null && ((!data.exists() && newData.hasChildren(['sender', 'text', 'timestamp'])) || (data.exists() && !newData.exists() && data.child('uid').val() === auth.uid))"
           }
         }
       }

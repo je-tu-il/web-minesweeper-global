@@ -5,7 +5,9 @@ import { useParams, Link } from "react-router-dom";
 import { subscribeRoom, addAchievements } from "@/lib/firestore";
 import { useAuth } from "@/contexts/AuthContext";
 import { GameBoard } from "@/components/GameBoard";
-import { createEmptyGame, generateDuelBoard, generateSafeBoardSeeded } from "@/lib/gameEngine";
+import { createEmptyGame, generateDuelBoard, generateFromFirstClick } from "@/lib/gameEngine";
+import { seedFor } from "@/hooks/useRoomSync";
+import type { PlayerSyncState, GameState } from "@/types";
 import type { Room, RoomPlayer } from "@/types";
 import { ArrowLeft, Eye, Users } from "lucide-react";
 import { useUiStore } from "@/store/uiStore";
@@ -61,6 +63,13 @@ export default function Spectate() {
     }
   }, [userProfile, refreshProfile]);
 
+  // États temps réel des joueurs (RTDB)
+  const [liveStates, setLiveStates] = useState<Record<string, PlayerSyncState>>({});
+  useEffect(() => {
+    if (!roomId) return;
+    return onValue(rtdbRef(rtdb, `liveRoom/${roomId}/state`), (snap) => setLiveStates(snap.val() || {}));
+  }, [roomId]);
+
   // Dynamic spectator timer
   useEffect(() => {
     let intervalId: ReturnType<typeof setInterval> | null = null;
@@ -83,9 +92,9 @@ export default function Spectate() {
 
   if (!room) {
     return (
-      <main className="flex min-h-screen flex-col items-center justify-center bg-[#03070c] text-white">
+      <main className="flex min-h-screen flex-col items-center justify-center bg-[#050911] text-white">
         <div className="h-10 w-10 animate-spin rounded-full border-2 border-cyan-300 border-t-transparent" />
-        <p className="mt-4 text-slate-400">Connexion à la partie...</p>
+        <p className="mt-4 text-slate-300">Connexion à la partie...</p>
         <Link to="/" className="mt-4 text-cyan-300 hover:underline">
           Retour au lobby
         </Link>
@@ -97,13 +106,16 @@ export default function Spectate() {
 
   // Reconstruct board state for a single player
   const getPlayerBoardState = (p: RoomPlayer) => {
-    let base = createEmptyGame(room.gridConfig);
-    
-    // Rebuild the board with the same seed
+    const st = liveStates[p.uid];
+    const live = st && (st.round ?? 0) === (room.round ?? 0) ? st : undefined;
+    const seed = seedFor(room, p.uid);
+    let base: GameState = { ...createEmptyGame(room.gridConfig), seed };
+
+    // Rebuild the board with the same seed (+ premier clic) que le joueur
     if (room.mode === "duel") {
-      base = generateDuelBoard(room.gridConfig, room.seed);
+      base = generateDuelBoard(room.gridConfig, seed);
     } else if (room.firstClick) {
-      base = generateSafeBoardSeeded(base, room.firstClick.x, room.firstClick.y, room.seed);
+      base = generateFromFirstClick(base, room.firstClick);
     } else {
       // No firstClick yet = game hasn't started, show empty board
       return {
@@ -112,6 +124,12 @@ export default function Spectate() {
         result: "playing" as const,
         explodedCellId: undefined,
       };
+    }
+    p = { ...p, revealedCells: live?.revealedCells ?? [], flaggedCells: live?.flaggedCells ?? [], questionCells: live?.questionCells ?? [], explodedCellId: live?.explodedCellId };
+    if (room.mode === "coop" || room.mode === "turn-based") {
+      // grille commune : union des révélations de tous les joueurs
+      const all = Object.values(liveStates).filter((x) => (x.round ?? 0) === (room.round ?? 0));
+      p = { ...p, revealedCells: [...new Set(all.flatMap((x) => x.revealedCells ?? []))] };
     }
 
     const revealedSet = new Set(p.revealedCells || []);
@@ -145,40 +163,40 @@ export default function Spectate() {
   const isDuelSeparate = room.mode === "duel" && room.duelMode === "separate";
 
   return (
-    <main className="min-h-screen overflow-hidden bg-[#03070c] text-slate-100">
-      <div className="pointer-events-none fixed inset-0 opacity-[0.04] [background-image:linear-gradient(rgba(255,255,255,.8)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,.8)_1px,transparent_1px)] [background-size:44px_44px]" />
-      
+    <main className="min-h-screen overflow-hidden bg-[#050911] text-slate-100">
+      <div className="tactical-grid-bg pointer-events-none fixed inset-0 opacity-60" />
+
       <div className="relative mx-auto max-w-7xl px-4 py-6">
-        <div className="mb-6 flex items-center justify-between">
-          <Link to="/" className="flex items-center gap-2 text-sm text-slate-400 hover:text-white transition">
-            <ArrowLeft className="h-4 w-4" />
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+          <Link to="/" className="flex items-center gap-2 text-sm font-medium text-slate-300 transition hover:text-cyan-300">
+            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
             Retour
           </Link>
-          <div className="flex items-center gap-3 rounded-full border border-cyan-300/20 bg-cyan-300/10 px-4 py-1.5 text-sm font-bold text-cyan-200">
-            <Eye className="h-4 w-4" />
+          <div className="flex items-center gap-3 rounded-full border border-cyan-300/25 bg-cyan-300/10 px-4 py-1.5 text-sm font-bold text-cyan-200">
+            <Eye className="h-4 w-4" aria-hidden="true" />
             Mode Spectateur
-            <span className="flex items-center gap-1 rounded-full bg-cyan-300/20 px-2 py-0.5 text-xs">
-              👀 {spectatorCount}
+            <span className="flex items-center gap-1 rounded-full bg-cyan-300/20 px-2 py-0.5 font-mono text-xs">
+              <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+              {spectatorCount}
             </span>
           </div>
         </div>
 
-        <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
+        <div className="grid gap-6">
           {/* Main Area */}
           <div className="space-y-6">
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/10 bg-slate-950/70 px-6 py-4 backdrop-blur-xl">
+            <div className="tactical-panel flex flex-wrap items-center justify-between gap-3 rounded-2xl px-6 py-4">
               <div className="flex items-center gap-3">
-                <Users className="h-5 w-5 text-slate-400" />
+                <Users className="h-5 w-5 text-cyan-300" aria-hidden="true" />
                 <span className="font-semibold text-white">
                   {players.length > 0 ? players.map((p) => p.username).join(" vs ") : "Attente joueurs..."}
                 </span>
               </div>
               <div className="flex items-center gap-3 text-sm">
-                <span className="text-xs uppercase tracking-widest text-slate-500">
-                  {room.mode === "solo" ? "Solo" : room.mode === "duel" ? "Duel" : "Tour par tour"}
+                <span className="rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-xs font-bold uppercase tracking-widest text-slate-300">
+                  {room.mode === "solo" ? "Solo" : room.mode === "duel" ? "Duel" : room.mode === "coop" ? "Co-op" : "Tour par tour"}
                 </span>
-                <span className="text-slate-600">·</span>
-                <span className="text-slate-400">
+                <span className="font-mono text-slate-300">
                   {room.gridConfig.width}×{room.gridConfig.height}
                 </span>
               </div>

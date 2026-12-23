@@ -1,8 +1,9 @@
 import { useState, useEffect, useRef, useMemo, FormEvent } from "react";
-import { onValue, onChildAdded, query, limitToLast, push, ref, set, serverTimestamp } from "firebase/database";
+import { onValue, onChildAdded, query, limitToLast, ref } from "firebase/database";
 import { rtdb } from "@/lib/firebase";
 import { useAuth } from "@/contexts/AuthContext";
-import { getUserProfile, addAchievements } from "@/lib/firestore";
+import { getUserProfile } from "@/lib/firestore";
+import { sendChatMessage, sendPrivateMessage, markPrivateRead, privateChatId, type ChatSummary } from "@/lib/chat";
 import { RoomChat } from "@/components/RoomChat";
 import { useUiStore } from "@/store/uiStore";
 import type { ChatMessage, UserProfile } from "@/types";
@@ -16,14 +17,14 @@ import {
   Users as UsersIcon,
 } from "lucide-react";
 import { Link } from "react-router-dom";
+import { toast } from "sonner";
 
 interface ChatPanelProps {
   roomId: string | null;
 }
 
-// ── Global Chat (inline) ──────────────────────────────────
 function GlobalChatInline() {
-  const { user, userProfile } = useAuth();
+  const { user, userProfile, refreshProfile } = useAuth();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [text, setText] = useState("");
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -36,7 +37,7 @@ function GlobalChatInline() {
       const value = snapshot.val() as Record<string, Omit<ChatMessage, "id">> | null;
       const msgs = Object.entries(value ?? {})
         .map(([id, m]) => {
-          const ts = typeof m.timestamp === 'number' ? m.timestamp : Date.now();
+          const ts = typeof m.timestamp === "number" ? m.timestamp : Date.now();
           return { id, ...m, timestamp: ts };
         })
         .sort((a, b) => a.timestamp - b.timestamp)
@@ -55,22 +56,12 @@ function GlobalChatInline() {
     const clean = text.trim();
     if (!clean || !userProfile?.username) return;
     setText("");
-    if (clean.toLowerCase() === "uwu" && !userProfile.achievements?.includes("mystere_egirl")) {
-      await addAchievements(userProfile.uid, ["mystere_egirl"]);
-      return;
-    }
-
-    await set(push(chatRef), {
-      sender: userProfile.username,
-      uid: userProfile.uid,
-      text: clean,
-      timestamp: serverTimestamp(),
-    });
+    await sendChatMessage(chatRef, userProfile, clean, refreshProfile);
   };
 
   if (!user || !userProfile) {
     return (
-      <div className="flex flex-1 items-center justify-center text-sm text-slate-600">
+      <div className="flex flex-1 items-center justify-center text-sm text-slate-400">
         Connectez-vous pour chatter.
       </div>
     );
@@ -78,20 +69,20 @@ function GlobalChatInline() {
 
   return (
     <div className="flex flex-1 flex-col overflow-hidden">
-      <div ref={scrollRef} className="flex-1 space-y-1.5 overflow-y-auto p-3 scrollbar-thin">
+      <div ref={scrollRef} className="flex-1 space-y-2 overflow-y-auto p-3">
         {messages.length === 0 ? (
-          <p className="py-6 text-center text-xs text-slate-600">Pas encore de messages…</p>
+          <p className="py-6 text-center text-xs text-slate-400">Pas encore de messages…</p>
         ) : (
           messages.map((msg) => {
             const isMe = msg.sender === userProfile.username;
             return (
               <div key={msg.id} className={`flex flex-col ${isMe ? "items-end" : "items-start"}`}>
-                <Link to={"/profile/" + msg.uid} className="mb-0.5 px-1 text-[10px] text-slate-600 hover:underline">{msg.sender}</Link>
+                <Link to={"/profile/" + (msg as any).uid} className="mb-0.5 px-1 text-[11px] font-medium text-slate-400 hover:text-cyan-300 hover:underline">
+                  {msg.sender}
+                </Link>
                 <div
                   className={`max-w-[85%] break-words rounded-xl px-3 py-1.5 text-sm ${
-                    isMe
-                      ? "bg-cyan-500/20 text-cyan-100"
-                      : "bg-white/[0.06] text-slate-200"
+                    isMe ? "bg-cyan-500/20 text-cyan-100" : "bg-white/[0.08] text-slate-100"
                   }`}
                 >
                   {msg.text}
@@ -102,29 +93,30 @@ function GlobalChatInline() {
         )}
       </div>
 
-      <form onSubmit={sendMessage} className="flex gap-2 border-t border-white/[0.06] px-3 py-2.5">
+      <form onSubmit={sendMessage} className="flex gap-2 border-t border-white/[0.08] px-3 py-2.5">
         <input
           value={text}
           onChange={(e) => setText(e.target.value)}
           placeholder="Message global…"
+          aria-label="Écrire un message dans le chat global"
           maxLength={250}
-          className="min-w-0 flex-1 rounded-xl border border-white/10 bg-slate-950/80 px-3 py-2 text-sm text-white outline-none transition focus:border-cyan-300/50 font-sans"
+          className="min-w-0 flex-1 rounded-xl border border-white/15 bg-slate-950/80 px-3 py-2 text-sm text-white outline-none transition focus:border-cyan-300/60"
         />
         <button
           type="submit"
           disabled={!text.trim()}
+          aria-label="Envoyer le message"
           className="rounded-xl bg-cyan-300 px-3 text-slate-950 transition hover:bg-cyan-200 disabled:opacity-30"
         >
-          <Send className="h-4 w-4" />
+          <Send className="h-4 w-4" aria-hidden="true" />
         </button>
       </form>
     </div>
   );
 }
 
-// ── Private Chat (inline) ──────────────────────────────────
-function PrivateChatInline({ targetUser }: { targetUser: { uid: string, username: string } }) {
-  const { user, userProfile } = useAuth();
+function PrivateChatInline({ targetUser }: { targetUser: { uid: string; username: string } }) {
+  const { user, userProfile, refreshProfile } = useAuth();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [text, setText] = useState("");
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -145,7 +137,7 @@ function PrivateChatInline({ targetUser }: { targetUser: { uid: string, username
       const value = snapshot.val() as Record<string, Omit<ChatMessage, "id">> | null;
       const msgs = Object.entries(value ?? {})
         .map(([id, m]) => {
-          const ts = typeof m.timestamp === 'number' ? m.timestamp : Date.now();
+          const ts = typeof m.timestamp === "number" ? m.timestamp : Date.now();
           return { id, ...m, timestamp: ts };
         })
         .sort((a, b) => a.timestamp - b.timestamp)
@@ -164,80 +156,64 @@ function PrivateChatInline({ targetUser }: { targetUser: { uid: string, username
     const clean = text.trim();
     if (!clean || !userProfile?.username || !chatRef || !chatId) return;
     setText("");
-    
-    if (clean.toLowerCase() === "uwu" && !userProfile.achievements?.includes("mystere_egirl")) {
-      await addAchievements(userProfile.uid, ["mystere_egirl"]);
-      return;
-    }
-    
-    // Send message
-    await set(push(chatRef), {
-      sender: userProfile.username,
-      uid: userProfile.uid,
-      text: clean,
-      timestamp: serverTimestamp(),
-    });
-
-    // Update unread status for target user
-    const targetUnreadRef = ref(rtdb, `userPrivateUnread/${targetUser.uid}/${chatId}`);
-    set(targetUnreadRef, true);
+    await sendPrivateMessage(userProfile, targetUser, clean, refreshProfile);
   };
 
-  // Clear unread for this chat while we have it open
+  // Ouvrir la conversation = la marquer comme lue
   useEffect(() => {
     if (!userProfile?.uid || !chatId) return;
-    const myUnreadRef = ref(rtdb, `userPrivateUnread/${userProfile.uid}/${chatId}`);
-    set(myUnreadRef, null); // Clear it
+    markPrivateRead(userProfile.uid, chatId);
   }, [chatId, userProfile?.uid, messages.length]);
 
   return (
     <div className="flex h-full flex-col">
-      <div ref={scrollRef} className="flex-1 overflow-y-auto p-4 space-y-4">
+      <div ref={scrollRef} className="flex-1 space-y-3 overflow-y-auto p-4">
         {messages.length === 0 && (
-          <p className="text-center text-xs text-slate-500 mt-4">Aucun message. Dites bonjour !</p>
+          <p className="mt-4 text-center text-xs text-slate-400">Aucun message. Dites bonjour !</p>
         )}
         {messages.map((m) => {
-          const isMe = m.uid === user?.uid;
+          const isMe = (m as any).uid === user?.uid;
           return (
             <div key={m.id} className={`flex flex-col ${isMe ? "items-end" : "items-start"}`}>
               <div
                 className={`max-w-[85%] rounded-2xl px-4 py-2 text-[13px] leading-relaxed ${
-                  isMe ? "bg-cyan-500/20 text-cyan-100 rounded-tr-sm" : "bg-white/10 text-slate-200 rounded-tl-sm"
+                  isMe ? "rounded-tr-sm bg-cyan-500/20 text-cyan-100" : "rounded-tl-sm bg-white/10 text-slate-100"
                 }`}
                 style={{ wordBreak: "break-word" }}
               >
                 {m.text}
               </div>
-              <span className="mt-1 text-[10px] text-slate-500">
-                {new Date(m.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+              <span className="mt-1 font-mono text-[10px] text-slate-400">
+                {new Date(m.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
               </span>
             </div>
           );
         })}
       </div>
 
-      <form onSubmit={sendMessage} className="flex items-center gap-2 border-t border-white/10 p-3 bg-white/[0.02]">
+      <form onSubmit={sendMessage} className="flex items-center gap-2 border-t border-white/10 bg-white/[0.02] p-3">
         <input
           type="text"
           value={text}
           onChange={(e) => setText(e.target.value)}
           placeholder={`Message @${targetUser.username}…`}
+          aria-label={`Message privé à ${targetUser.username}`}
           maxLength={250}
-          className="min-w-0 flex-1 rounded-xl border border-white/10 bg-slate-950/80 px-3 py-2 text-sm text-white outline-none transition focus:border-cyan-300/50 font-sans"
+          className="min-w-0 flex-1 rounded-xl border border-white/15 bg-slate-950/80 px-3 py-2 text-sm text-white outline-none transition focus:border-cyan-300/60"
         />
         <button
           type="submit"
           disabled={!text.trim()}
-          className="rounded-xl bg-cyan-300 px-3 text-slate-950 transition hover:bg-cyan-200 disabled:opacity-30 h-9 flex items-center justify-center"
+          aria-label="Envoyer le message privé"
+          className="flex h-9 items-center justify-center rounded-xl bg-cyan-300 px-3 text-slate-950 transition hover:bg-cyan-200 disabled:opacity-30"
         >
-          <Send className="h-4 w-4" />
+          <Send className="h-4 w-4" aria-hidden="true" />
         </button>
       </form>
     </div>
   );
 }
 
-// ── Friend suggestion row ─────────────────────────────────
 function FriendSuggestionRow({ uid, hasUnread, onClick }: { uid: string; hasUnread?: boolean; onClick: () => void }) {
   const [profile, setProfile] = useState<UserProfile | null>(null);
 
@@ -251,10 +227,11 @@ function FriendSuggestionRow({ uid, hasUnread, onClick }: { uid: string; hasUnre
 
   return (
     <button
+      type="button"
       onClick={onClick}
-      className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 transition hover:bg-white/[0.06] text-left"
+      className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left transition hover:bg-white/[0.06]"
     >
-      <div className="grid h-8 w-8 shrink-0 place-items-center overflow-hidden rounded-full bg-gradient-to-br from-cyan-400 to-blue-500 text-xs font-bold text-white">
+      <div className="grid h-8 w-8 shrink-0 place-items-center overflow-hidden rounded-full bg-gradient-to-br from-cyan-400 to-blue-500 text-xs font-bold text-slate-950">
         {profile.avatarUrl ? (
           <img src={profile.avatarUrl} alt="" className="h-full w-full object-cover" />
         ) : (
@@ -262,17 +239,19 @@ function FriendSuggestionRow({ uid, hasUnread, onClick }: { uid: string; hasUnre
         )}
       </div>
       <div className="min-w-0 flex-1">
-        <span className="truncate text-sm font-medium text-slate-200 block">{profile.username}</span>
-        <span className="text-[10px] text-slate-500">Envoyer un message</span>
+        <span className="block truncate text-sm font-medium text-slate-100">{profile.username}</span>
+        <span className="text-[11px] text-slate-400">Envoyer un message</span>
       </div>
       {hasUnread && (
-        <span className="h-2.5 w-2.5 rounded-full bg-cyan-400 shadow-[0_0_8px_rgba(34,211,238,0.8)]"></span>
+        <span
+          className="h-2.5 w-2.5 rounded-full bg-cyan-400 shadow-[0_0_8px_rgba(34,211,238,0.8)]"
+          aria-label="Message non lu"
+        />
       )}
     </button>
   );
 }
 
-// ── Conversation list item ────────────────────────────────
 function ConversationItem({ icon, label, sublabel, color, onClick }: {
   icon: React.ReactNode;
   label: string;
@@ -282,60 +261,64 @@ function ConversationItem({ icon, label, sublabel, color, onClick }: {
 }) {
   return (
     <button
+      type="button"
       onClick={onClick}
-      className={`flex w-full items-center gap-3 rounded-2xl border border-white/[0.06] bg-white/[0.02] px-4 py-3 transition hover:bg-white/[0.06] hover:border-white/[0.12] text-left`}
+      className="flex w-full items-center gap-3 rounded-2xl border border-white/[0.08] bg-white/[0.03] px-4 py-3 text-left transition hover:border-white/20 hover:bg-white/[0.07]"
     >
       <div className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl ${color}`}>
         {icon}
       </div>
       <div className="min-w-0 flex-1">
-        <span className="text-sm font-semibold text-white block">{label}</span>
-        <span className="text-[10px] text-slate-500">{sublabel}</span>
+        <span className="block text-sm font-semibold text-white">{label}</span>
+        <span className="text-[11px] text-slate-400">{sublabel}</span>
       </div>
     </button>
   );
 }
 
-// ── Main ChatPanel ────────────────────────────────────────
 export function ChatPanel({ roomId }: ChatPanelProps) {
   const { userProfile } = useAuth();
   const { isChatOpen, setIsChatOpen, chatView, setChatView, activePrivateChat, setActivePrivateChat, unreadCount, incrementUnreadCount } = useUiStore();
-  const [hasUnread, setHasUnread] = useState(false);
-  const [unreadMap, setUnreadMap] = useState<Record<string, boolean>>({});
+  const [chats, setChats] = useState<ChatSummary[]>([]);
+  const seenTs = useRef<Record<string, number> | null>(null);
+  const openRef = useRef({ isOpen: isChatOpen, view: chatView, with: activePrivateChat?.uid });
+  openRef.current = { isOpen: isChatOpen, view: chatView, with: activePrivateChat?.uid };
+
+  // Conversations privées (triées par message le plus récent) + notification sur la conversation concernée
+  useEffect(() => {
+    if (!userProfile?.uid) return;
+    seenTs.current = null;
+    return onValue(ref(rtdb, `userChats/${userProfile.uid}`), (snap) => {
+      const val = (snap.val() || {}) as Record<string, Omit<ChatSummary, "chatId">>;
+      const list = Object.entries(val)
+        .map(([chatId, c]) => ({ chatId, ...c, lastTs: typeof c.lastTs === "number" ? c.lastTs : Date.now() }))
+        .sort((x, y) => y.lastTs - x.lastTs);
+      const first = seenTs.current === null;
+      const seen = seenTs.current || {};
+      for (const c of list) {
+        const isNew = !first && c.unread && c.lastFrom !== userProfile.uid && c.lastTs > (seen[c.chatId] ?? 0);
+        const viewing = openRef.current.isOpen && openRef.current.view === "private" && openRef.current.with === c.withUid;
+        if (isNew && viewing) markPrivateRead(userProfile.uid, c.chatId);
+        else if (isNew) {
+          toast(`💬 ${c.withName}`, {
+            description: c.lastText,
+            action: { label: "Ouvrir", onClick: () => { setActivePrivateChat({ uid: c.withUid, username: c.withName }); setIsChatOpen(true); setChatView("private"); } },
+          });
+        }
+      }
+      seenTs.current = Object.fromEntries(list.map((c) => [c.chatId, c.lastTs]));
+      setChats(list);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userProfile?.uid]);
+  const hasUnread = chats.some((c) => c.unread);
+  const unreadMap = Object.fromEntries(chats.map((c) => [c.chatId, c.unread]));
 
   const isOpen = isChatOpen;
   const setIsOpen = setIsChatOpen;
   const activeView = chatView;
   const setActiveView = (v: typeof chatView) => setChatView(v);
 
-  // Listen for unread messages globally
-  useEffect(() => {
-    if (!userProfile?.uid) return;
-    const unreadRef = ref(rtdb, `userPrivateUnread/${userProfile.uid}`);
-    const unsub = onValue(unreadRef, (snap) => {
-      if (snap.exists()) {
-        const data = snap.val();
-        setUnreadMap(data || {});
-        const hasNewUnread = Object.values(data).some(v => v === true);
-        
-        setHasUnread((prev) => {
-          if (!prev && hasNewUnread && !isOpen) {
-            import("sonner").then(module => {
-              module.toast("Nouveau message privé !", {
-                icon: "💬"
-              });
-            });
-          }
-          return hasNewUnread;
-        });
-      } else {
-        setHasUnread(false);
-      }
-    });
-    return unsub;
-  }, [userProfile?.uid, isOpen]);
-
-  // Listen for new global messages
   useEffect(() => {
     let initialLoad = true;
     const globalRef = query(ref(rtdb, "globalChat"), limitToLast(1));
@@ -349,7 +332,6 @@ export function ChatPanel({ roomId }: ChatPanelProps) {
     return unsub;
   }, [incrementUnreadCount]);
 
-  // Listen for new room messages
   useEffect(() => {
     if (!roomId) return;
     let initialLoad = true;
@@ -364,7 +346,6 @@ export function ChatPanel({ roomId }: ChatPanelProps) {
     return unsub;
   }, [roomId, incrementUnreadCount]);
 
-  // When private chat is set from outside (e.g., profile page), open panel and show it
   useEffect(() => {
     if (activePrivateChat) {
       setIsOpen(true);
@@ -372,13 +353,9 @@ export function ChatPanel({ roomId }: ChatPanelProps) {
     }
   }, [activePrivateChat]);
 
-  const following = [...(userProfile?.following ?? [])].sort((a, b) => {
-    const aChatId = [userProfile?.uid, a].sort().join("_");
-    const bChatId = [userProfile?.uid, b].sort().join("_");
-    const aUnread = unreadMap[aChatId] ? 1 : 0;
-    const bUnread = unreadMap[bChatId] ? 1 : 0;
-    return bUnread - aUnread;
-  });
+  // Amis sans conversation encore ouverte (les conversations existantes sont listées au-dessus, triées par date)
+  const withChat = new Set(chats.map((c) => c.withUid));
+  const following = (userProfile?.following ?? []).filter((uid) => !withChat.has(uid));
 
   const handleBack = () => {
     setActiveView("list");
@@ -387,79 +364,121 @@ export function ChatPanel({ roomId }: ChatPanelProps) {
 
   return (
     <>
-      {/* Toggle button — fixed middle right */}
       <button
+        type="button"
         onClick={() => setIsOpen(!isOpen)}
-        className="fixed right-0 top-1/2 -translate-y-1/2 z-40 rounded-l-xl border-y border-l border-cyan-300/25 bg-cyan-300/10 p-3 text-cyan-200 shadow-[0_0_20px_rgba(34,211,238,0.15)] backdrop-blur transition hover:bg-cyan-300/20 hover:pl-4"
-        title="Chat"
+        className="fixed right-0 top-1/2 z-40 -translate-y-1/2 rounded-l-xl border-y border-l border-cyan-300/30 bg-slate-950/90 p-3 text-cyan-200 shadow-[0_0_24px_rgba(34,211,238,0.18)] backdrop-blur transition hover:bg-cyan-300/20 hover:pl-4"
+        title="Ouvrir le chat"
+        aria-label={isOpen ? "Fermer le chat" : "Ouvrir le chat"}
+        aria-expanded={isOpen}
       >
-        <MessageCircle className="h-6 w-6" />
+        <MessageCircle className="h-5 w-5" aria-hidden="true" />
         {(unreadCount > 0 || hasUnread) && !isOpen && (
-          <span className="absolute -top-2 -left-2 flex h-5 w-5 items-center justify-center rounded-full bg-red-500 text-[10px] font-bold text-white shadow-lg border-2 border-[#060e1e]">
+          <span className="absolute -top-2 -left-2 flex h-5 min-w-5 items-center justify-center rounded-full border-2 border-[#050911] bg-red-500 px-1 text-[10px] font-bold text-white shadow-lg">
             {unreadCount > 0 ? (unreadCount > 99 ? "99+" : unreadCount) : "!"}
           </span>
         )}
       </button>
 
-      {/* Slide panel — positioned next to the toggle button */}
       <aside
-        className={`fixed right-16 top-1/2 -translate-y-1/2 z-50 flex h-[600px] max-h-[85vh] w-80 flex-col rounded-2xl border border-white/10 bg-[#060e1e]/95 shadow-2xl shadow-cyan-900/20 backdrop-blur-xl transition-all duration-300 ease-out ${
-          isOpen ? "translate-x-0 opacity-100" : "translate-x-8 opacity-0 pointer-events-none"
+        aria-label="Panneau de messagerie"
+        className={`fixed right-14 sm:right-16 top-1/2 z-50 flex h-[560px] max-h-[82vh] w-80 max-w-[calc(100vw-4.25rem)] -translate-y-1/2 flex-col rounded-2xl border border-white/15 bg-[#070f1e]/95 shadow-2xl shadow-cyan-950/30 backdrop-blur-xl transition-all duration-300 ease-out ${
+          isOpen ? "translate-x-0 opacity-100" : "pointer-events-none translate-x-8 opacity-0"
         }`}
       >
-        {/* Header */}
-        <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-3">
+        <div className="flex items-center justify-between border-b border-white/[0.08] px-4 py-3">
           {activeView !== "list" ? (
             <button
+              type="button"
               onClick={handleBack}
-              className="rounded-lg p-1 text-slate-500 transition hover:bg-white/10 hover:text-white"
+              className="rounded-lg p-1 text-slate-400 transition hover:bg-white/10 hover:text-white"
+              aria-label="Retour à la liste des discussions"
             >
-              <ArrowLeft className="h-5 w-5" />
+              <ArrowLeft className="h-5 w-5" aria-hidden="true" />
             </button>
           ) : (
             <div className="w-7" />
           )}
-          <h2 className="text-sm font-bold uppercase tracking-[0.2em] text-cyan-200/70">
-            {activeView === "global" ? "Chat Global" : activeView === "room" ? "Chat Room" : activeView === "private" ? (activePrivateChat?.username || "Message") : "Messages"}
+          <h2 className="text-xs font-bold uppercase tracking-[0.2em] text-cyan-200">
+            {activeView === "global"
+              ? "Chat Global"
+              : activeView === "room"
+              ? "Chat Room"
+              : activeView === "private"
+              ? activePrivateChat?.username || "Message"
+              : "Messages"}
           </h2>
           <button
-            onClick={() => { setIsOpen(false); setActiveView("list"); }}
-            className="rounded-lg p-1 text-slate-500 transition hover:bg-white/10 hover:text-white"
+            type="button"
+            onClick={() => {
+              setIsOpen(false);
+              setActiveView("list");
+            }}
+            className="rounded-lg p-1 text-slate-400 transition hover:bg-white/10 hover:text-white"
+            aria-label="Fermer le panneau de chat"
           >
-            <X className="h-4 w-4" />
+            <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 
-        {/* Body */}
         <div className="flex flex-1 flex-col overflow-hidden">
           {activeView === "list" && (
-            <div className="flex-1 overflow-y-auto p-3 space-y-2">
-              {/* Conversations */}
+            <div className="flex-1 space-y-2 overflow-y-auto p-3">
               <div className="space-y-1.5">
                 <ConversationItem
-                  icon={<Globe className="h-5 w-5 text-cyan-400" />}
+                  icon={<Globe className="h-5 w-5 text-cyan-400" aria-hidden="true" />}
                   label="Chat Global"
                   sublabel="Discuter avec tous les joueurs"
-                  color="bg-cyan-400/10"
+                  color="bg-cyan-400/15"
                   onClick={() => setActiveView("global")}
                 />
                 {roomId && (
                   <ConversationItem
-                    icon={<Hash className="h-5 w-5 text-amber-400" />}
+                    icon={<Hash className="h-5 w-5 text-amber-400" aria-hidden="true" />}
                     label="Chat Room"
                     sublabel="Discuter avec les joueurs de la room"
-                    color="bg-amber-400/10"
+                    color="bg-amber-400/15"
                     onClick={() => setActiveView("room")}
                   />
                 )}
               </div>
 
-              {/* Suggestions / Amis */}
+              {chats.length > 0 && (
+                <div className="mt-4">
+                  <div className="mb-2 flex items-center gap-1.5 px-1">
+                    <MessageCircle className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+                    <span className="text-[11px] font-bold uppercase tracking-[0.15em] text-slate-400">Conversations</span>
+                  </div>
+                  <div className="space-y-0.5">
+                    {chats.map((c) => (
+                      <button
+                        key={c.chatId}
+                        type="button"
+                        onClick={() => { setActivePrivateChat({ uid: c.withUid, username: c.withName }); setActiveView("private"); }}
+                        className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left transition hover:bg-white/[0.06] ${c.unread ? "bg-cyan-400/[0.07]" : ""}`}
+                      >
+                        <div className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-gradient-to-br from-cyan-400 to-blue-500 text-xs font-bold text-slate-950">
+                          {(c.withName || "?")[0].toUpperCase()}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <span className={`block truncate text-sm ${c.unread ? "font-bold text-white" : "font-medium text-slate-100"}`}>{c.withName}</span>
+                          <span className="block truncate text-[11px] text-slate-400">{c.lastFrom === userProfile?.uid ? "Vous : " : ""}{c.lastText}</span>
+                        </div>
+                        <span className="shrink-0 font-mono text-[10px] text-slate-500">
+                          {new Date(c.lastTs).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                        </span>
+                        {c.unread && <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-cyan-400 shadow-[0_0_8px_rgba(34,211,238,0.8)]" aria-label="Message non lu" />}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {following.length > 0 && (
                 <div className="mt-4">
                   <div className="mb-2 flex items-center gap-1.5 px-1">
-                    <UsersIcon className="h-3.5 w-3.5 text-slate-500" />
-                    <span className="text-[10px] font-bold uppercase tracking-[0.15em] text-slate-500">
+                    <UsersIcon className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+                    <span className="text-[11px] font-bold uppercase tracking-[0.15em] text-slate-400">
                       Amis
                     </span>
                   </div>
@@ -468,9 +487,9 @@ export function ChatPanel({ roomId }: ChatPanelProps) {
                       <FriendSuggestionRow
                         key={uid}
                         uid={uid}
-                        hasUnread={unreadMap[[userProfile?.uid, uid].sort().join("_")]}
+                        hasUnread={!!unreadMap[privateChatId(userProfile?.uid ?? "", uid)]}
                         onClick={() => {
-                          getUserProfile(uid).then(p => {
+                          getUserProfile(uid).then((p) => {
                             if (p) {
                               setActivePrivateChat({ uid: p.uid, username: p.username });
                               setActiveView("private");
@@ -488,13 +507,13 @@ export function ChatPanel({ roomId }: ChatPanelProps) {
           {activeView === "global" && <GlobalChatInline />}
 
           {activeView === "room" && roomId && (
-            <div className="flex-1 overflow-hidden flex flex-col">
+            <div className="flex flex-1 flex-col overflow-hidden">
               <RoomChat roomId={roomId} />
             </div>
           )}
 
           {activeView === "room" && !roomId && (
-            <div className="flex flex-1 items-center justify-center text-xs text-slate-600 px-4 text-center">
+            <div className="flex flex-1 items-center justify-center px-4 text-center text-xs text-slate-400">
               Rejoignez une partie pour discuter
             </div>
           )}
@@ -507,5 +526,3 @@ export function ChatPanel({ roomId }: ChatPanelProps) {
     </>
   );
 }
-
-

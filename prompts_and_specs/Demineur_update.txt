@@ -29,3 +29,56 @@ Si un joueur abandonne, ne pas rouvrir la room mais afficher victoire avec la po
 Si je reactualise la page, ajoute la possibilité de reprendre mes parties 1v1 ou autres
 Les chiffres ne s'affichent plus en mode co op
 La proposition de revanche en co op et autre multijoueur ne s'affiche pas sur l'autre et laisse le bouton nouvelle partie, sans la remplacer par accepter la revanche ou refuser
+
+========================================================
+--- MISE A JOUR 2026-12-16/17 : SYNCHRO, DUELS, ENDLESS, ADMIN ---
+========================================================
+SYNCHRONISATION (réécriture complète : src/hooks/useRoomSync.ts)
+[x] Une seule logique pour tous les modes, pilotée par la room Firestore. Chaque partie a un numéro de
+    manche ("round") : les cases / drapeaux / mines de la partie précédente ne réapparaissent plus en revanche.
+[x] Transactions Firestore pour rejoindre, premier clic, fin de manche et revanche : plus de course entre joueurs.
+[x] Rejoindre un 1v1 : la room passe en jeu au moment où le 2e joueur entre ; le créateur n'est plus bloqué
+    en attente et voit sa grille tout de suite (bug : le joueur qui rejoignait vidait sa propre grille).
+[x] Co-op / tour par tour : les chiffres s'affichent chez tous (la grille est générée chez chacun à partir du
+    premier clic, même s'il vient de l'autre joueur). Drapeaux retirés synchronisés aussi.
+[x] Mode pure logique : en duel on démarre toujours sur une zone ouverte, et on ne peut plus cliquer sur une
+    case isolée qui ne touche pas la zone ouverte (= coup au hasard).
+[x] Revanche (co-op, duel, tour par tour) : basée sur l'état de la room → la proposition s'affiche bien chez
+    l'autre avec Accepter / Refuser à la place de "Nouvelle partie". Expire après 30 s.
+[x] Refus de revanche : le joueur qui refuse quitte, la room repasse "En attente" dans la liste et peut être rejointe.
+[x] Abandon : la room n'est plus rouverte automatiquement ; l'autre joueur voit "Victoire — l'adversaire a
+    abandonné" + bouton "Recréer une partie (ouverte aux joueurs)".
+[x] Quitter sans avoir joué = aucune défaite, aucun pop-up ("Quitter" au lieu de "Abandonner").
+[x] Pop-up "compte comme une défaite" à la suppression depuis le salon : de nouveau affiché quand la partie a
+    vraiment commencé (y compris en duel), et l'adversaire gagne par abandon au lieu de voir la room disparaître.
+[x] Reprise après F5 : la partie en cours est restaurée (grille + cases + chrono). Dans le salon, "Mes parties"
+    a un bouton "Reprendre" pour chaque partie en cours.
+[x] Adversaire déconnecté > 45 s : bouton "Réclamer la victoire". Statut "(déconnecté)" affiché.
+[x] Résultats comptés une seule fois par manche (plus de doublons d'historique / stats après un F5).
+[x] Mode spectateur réparé (il lisait des données qui n'étaient plus écrites).
+
+NOUVEAU MODE ENDLESS
+[x] Mode "Endless" dans "Créer une partie" : chaque grille déminée enchaîne un niveau plus grand et plus dense.
+    Une mine = fin de série. Meilleur niveau enregistré dans le profil (stats.bestEndlessLevel).
+
+CHAT
+[x] Succès E-Girl : "uwu" est envoyé, puis supprimé après 1,5 s et le succès est offert (toast).
+    Fonctionne dans toutes les conversations (global, room, privé). Si on a déjà le succès, uwu est un message normal.
+[x] Notifications des messages privés réparées (les écritures étaient refusées par les règles RTDB) :
+    toast avec le nom + bouton "Ouvrir", pastille sur la conversation concernée.
+[x] Liste "Conversations" triée du plus récent au plus ancien, avec aperçu du dernier message, y compris
+    pour les personnes qu'on ne suit pas.
+[x] Chat de room réparé (même problème de règles).
+
+PANEL ADMIN
+[x] Le mot de passe admin était lisible par n'importe quel joueur connecté → désormais lisible uniquement
+    par les comptes admin (règles Firestore). Un compte non-admin a un message clair.
+[x] Faille corrigée : un joueur pouvait se mettre lui-même "admin" ou se débannir en modifiant son profil.
+[x] Recherche de joueur, boutons Bannir/Débannir et Rendre/Retirer admin par joueur.
+[x] Bouton "Nettoyer les parties mortes" (vides, terminées, en attente > 24 h).
+[x] Stats d'un nouveau profil initialisées correctement (winStreak / bestWinStreak n'étaient pas créés).
+
+A FAIRE DE TON CÔTÉ
+[ ] Déployer les règles : firebase deploy --only firestore:rules,database
+    (sans ça, chat de room / notifications privées / suppression du uwu restent bloqués).
+[ ] Test à deux comptes réels (je n'ai pu tester que la logique en tests unitaires : 14/14 OK, build OK).

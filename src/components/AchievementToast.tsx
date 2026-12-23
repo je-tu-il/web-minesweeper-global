@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { getAchievementDef } from "@/lib/achievements";
 import { TIER_COLORS, type AchievementTier } from "@/types";
+import { AchievementVectorIcon } from "@/components/AchievementIcon";
 
 interface AchievementToastProps {
   achievementIds: string[];
@@ -8,10 +9,10 @@ interface AchievementToastProps {
 }
 
 const tierGlows: Record<AchievementTier, string> = {
-  bronze: "shadow-[0_0_30px_rgba(205,127,50,0.4)]",
-  silver: "shadow-[0_0_30px_rgba(192,192,192,0.4)]",
-  gold: "shadow-[0_0_30px_rgba(255,215,0,0.5)]",
-  diamond: "shadow-[0_0_40px_rgba(185,242,255,0.5)]",
+  bronze: "shadow-[0_0_30px_rgba(205,127,50,0.35)]",
+  silver: "shadow-[0_0_30px_rgba(192,192,192,0.35)]",
+  gold: "shadow-[0_0_32px_rgba(255,215,0,0.4)]",
+  diamond: "shadow-[0_0_40px_rgba(185,242,255,0.45)]",
 };
 
 export function AchievementToast({ achievementIds, onDone }: AchievementToastProps) {
@@ -43,32 +44,34 @@ export function AchievementToast({ achievementIds, onDone }: AchievementToastPro
   const glow = tierGlows[achievement.tier];
 
   return (
-    <div className="fixed bottom-6 left-1/2 z-[100] -translate-x-1/2">
+    <div
+      role="status"
+      aria-live="polite"
+      className="fixed bottom-6 left-1/2 z-[100] w-[calc(100vw-2rem)] max-w-md -translate-x-1/2"
+    >
       <div
-        className={`flex items-center gap-4 rounded-2xl border bg-slate-950/95 px-6 py-4 backdrop-blur-xl transition-all duration-500 ${glow} ${
+        className={`flex items-center gap-4 rounded-2xl border bg-slate-950/95 px-5 py-4 backdrop-blur-xl transition-all duration-500 ${glow} ${
           visible ? "translate-y-0 opacity-100 scale-100" : "translate-y-4 opacity-0 scale-95"
         }`}
         style={{ borderColor: `${tierColor}55` }}
       >
-        {/* Icône animée */}
         <div
-          className="grid h-14 w-14 shrink-0 place-items-center rounded-xl text-2xl"
-          style={{ backgroundColor: `${tierColor}20` }}
+          className="grid h-12 w-12 shrink-0 place-items-center rounded-xl border"
+          style={{ backgroundColor: `${tierColor}18`, borderColor: `${tierColor}40`, color: tierColor }}
         >
-          <span className="animate-bounce">{achievement.icon}</span>
+          <AchievementVectorIcon id={achievement.id} tier={achievement.tier} className="h-6 w-6" />
         </div>
 
-        <div>
-          <p className="text-xs font-bold uppercase tracking-[0.25em]" style={{ color: tierColor }}>
-            Succès débloqué !
+        <div className="min-w-0 flex-1">
+          <p className="text-[11px] font-bold uppercase tracking-[0.22em]" style={{ color: tierColor }}>
+            Succès débloqué
           </p>
-          <p className="text-lg font-black text-white">{achievement.name}</p>
-          <p className="text-sm text-slate-400">{achievement.description}</p>
+          <p className="truncate text-base font-bold text-white">{achievement.name}</p>
+          <p className="text-xs text-slate-300">{achievement.description}</p>
         </div>
 
-        {/* Badge tier */}
         <div
-          className="rounded-full px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider"
+          className="shrink-0 rounded-full px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider"
           style={{ backgroundColor: `${tierColor}20`, color: tierColor }}
         >
           {achievement.tier}

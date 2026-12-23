@@ -7,7 +7,7 @@ import { checkUsernameExists } from "@/lib/firestore";
 export function UsernameModal() {
   const { userProfile, updateProfile } = useAuth();
   const { showUsernameModal, setShowUsernameModal } = useUiStore();
-  
+
   const [username, setUsername] = useState(userProfile?.username || "");
   const [avatarUrl, setAvatarUrl] = useState(userProfile?.avatarUrl || "");
   const [error, setError] = useState("");
@@ -16,7 +16,6 @@ export function UsernameModal() {
 
   if (!showUsernameModal) return null;
 
-  // Si l'utilisateur n'a pas de pseudo, il DOIT en choisir un (pas de bouton fermer)
   const mustChooseUsername = !userProfile?.username;
 
   const validate = (value: string): string => {
@@ -59,8 +58,7 @@ export function UsernameModal() {
         canvas.height = height;
         const ctx = canvas.getContext("2d");
         ctx?.drawImage(img, 0, 0, width, height);
-        
-        // Convertir en jpeg léger (qualité 0.7)
+
         const dataUrl = canvas.toDataURL("image/jpeg", 0.7);
         setAvatarUrl(dataUrl);
         setError("");
@@ -96,44 +94,54 @@ export function UsernameModal() {
   };
 
   return (
-    <div 
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="username-modal-title"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
       onClick={() => {
         if (!mustChooseUsername) setShowUsernameModal(false);
       }}
     >
-      <div 
-        className="w-full max-w-md rounded-[2rem] border border-white/10 bg-slate-950/95 p-6 shadow-2xl backdrop-blur-xl"
+      <div
+        className="w-full max-w-md rounded-[1.75rem] border border-white/15 bg-slate-950/95 p-6 shadow-2xl backdrop-blur-xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="mb-5 flex items-center justify-between">
+        <div className="mb-5 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             {avatarUrl ? (
-              <img src={avatarUrl} alt="Avatar" className="h-12 w-12 rounded-xl object-cover" />
+              <img src={avatarUrl} alt="Aperçu avatar" className="h-12 w-12 rounded-xl object-cover" />
             ) : (
               <div className="grid h-12 w-12 place-items-center rounded-xl bg-cyan-300/15 text-cyan-300">
-                <UserCircle className="h-6 w-6" />
+                <UserCircle className="h-6 w-6" aria-hidden="true" />
               </div>
             )}
             <div>
-              <h2 className="text-xl font-bold text-white">{mustChooseUsername ? "Choisissez votre pseudo" : "Modifier le profil"}</h2>
-              <p className="text-sm text-slate-400">Ce profil sera visible par les autres joueurs</p>
+              <h2 id="username-modal-title" className="font-display text-lg tracking-wide text-white">
+                {mustChooseUsername ? "Choisissez votre pseudo" : "Modifier le profil"}
+              </h2>
+              <p className="text-xs text-slate-400">Ce profil sera visible par les autres joueurs</p>
             </div>
           </div>
           {!mustChooseUsername && (
             <button
+              type="button"
               onClick={() => setShowUsernameModal(false)}
               className="rounded-lg p-1.5 text-slate-400 transition hover:bg-white/10 hover:text-white"
+              aria-label="Fermer la fenêtre"
             >
-              <X className="h-5 w-5" />
+              <X className="h-5 w-5" aria-hidden="true" />
             </button>
           )}
         </div>
 
         <div className="space-y-4">
           <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-400 uppercase tracking-wider">Pseudo</label>
+            <label htmlFor="username-input" className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-300">
+              Pseudo
+            </label>
             <input
+              id="username-input"
               value={username}
               onChange={(e) => {
                 setUsername(e.target.value);
@@ -146,20 +154,23 @@ export function UsernameModal() {
               autoCorrect="off"
               spellCheck="false"
               autoComplete="off"
-              className="w-full rounded-xl border border-white/10 bg-black/40 px-4 py-3 text-white outline-none transition focus:border-cyan-300/50"
+              className="w-full rounded-xl border border-white/15 bg-black/50 px-4 py-3 text-white outline-none transition focus:border-cyan-300/60"
               autoFocus
             />
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-400 uppercase tracking-wider">Photo de profil</label>
-            <div className="flex items-center gap-3">
+            <label htmlFor="avatar-url-input" className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-300">
+              Photo de profil
+            </label>
+            <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
               <button
+                type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-white/10 bg-black/40 px-4 py-3 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white"
+                className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-white/15 bg-black/50 px-4 py-3 text-sm text-slate-200 transition hover:bg-white/[0.08] hover:text-white"
               >
-                <Upload className="h-4 w-4" />
-                Uploader une image
+                <Upload className="h-4 w-4" aria-hidden="true" />
+                Uploader
               </button>
               <input
                 type="file"
@@ -169,18 +180,24 @@ export function UsernameModal() {
                 onChange={handleFileUpload}
               />
               <input
+                id="avatar-url-input"
                 value={avatarUrl}
                 onChange={(e) => setAvatarUrl(e.target.value)}
                 placeholder="Ou collez une URL"
-                className="flex-[2] rounded-xl border border-white/10 bg-black/40 px-4 py-3 text-sm text-white outline-none transition focus:border-cyan-300/50"
+                className="flex-[2] rounded-xl border border-white/15 bg-black/50 px-4 py-3 text-sm text-white outline-none transition focus:border-cyan-300/60"
               />
             </div>
           </div>
         </div>
 
-        {error && <p className="mt-4 text-sm text-red-400">{error}</p>}
+        {error && (
+          <p role="alert" className="mt-4 text-sm font-medium text-red-400">
+            {error}
+          </p>
+        )}
 
         <button
+          type="button"
           onClick={submit}
           disabled={loading || username.length < 3}
           className="mt-6 w-full rounded-xl bg-cyan-300 py-3 font-bold text-slate-950 transition hover:bg-cyan-200 disabled:cursor-not-allowed disabled:opacity-40"

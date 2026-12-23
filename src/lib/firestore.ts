@@ -14,10 +14,11 @@ import {
   where,
   limit,
   orderBy,
+  runTransaction,
 } from "firebase/firestore";
 import { ref as rtdbRef, remove, onValue, onDisconnect, set } from "firebase/database";
 import { firestore, rtdb } from "./firebase";
-import type { UserProfile, Room, RoomPlayer, LeaderboardEntry, LiveRoom } from "@/types";
+import type { UserProfile, Room, RoomPlayer, LeaderboardEntry, LiveRoom, RoomEndReason, GridConfig } from "@/types";
 import { GRID_PRESETS } from "@/types";
 
 /* ================================================================
@@ -43,6 +44,7 @@ export async function addGameToHistory(uid: string, room: Room, game: any, time:
   else if (width === 16 && height === 16 && mines === 40) diff = "intermediate";
   else if (width === 30 && height === 16 && mines === 99) diff = "expert";
   else if (width === 6 && height === 6 && mines === 5) diff = "tiny";
+  if (room.mode === "endless") diff = `endless-niv${room.endlessLevel ?? 1}`;
 
   const entry = {
     id: crypto.randomUUID(),
@@ -56,7 +58,7 @@ export async function addGameToHistory(uid: string, room: Room, game: any, time:
   };
   
   // Update stats for ALL modes (wins/losses impact winrate)
-  const stats = { ...user.stats };
+  const stats = { totalWins: 0, totalLosses: 0, winStreak: 0, bestWinStreak: 0, playTime: 0, ...user.stats };
   if (game.result === "won") {
     stats.totalWins++;
     stats.winStreak++;
@@ -324,14 +326,132 @@ export async function syncGameState(
   flaggedCells: string[],
   questionCells: string[],
   explodedCellId?: string,
+  round = 0,
 ): Promise<void> {
   const stateRef = rtdbRef(rtdb, `liveRoom/${roomId}/state/${uid}`);
   await set(stateRef, {
+    round,
     revealedCells,
     flaggedCells,
     questionCells,
     ...(explodedCellId ? { explodedCellId } : {})
   });
+}
+
+/* ================================================================
+   Cycle de vie d'une room (transactions → plus de courses entre joueurs)
+   ================================================================ */
+
+const roomDoc = (roomId: string) => doc(firestore, "rooms", roomId);
+
+/** Rejoint une room en attente ; passe la room en "playing" quand elle est pleine (atomique). */
+export async function joinRoomTx(roomId: string, player: RoomPlayer): Promise<"joined" | "full" | "gone"> {
+  return runTransaction(firestore, async (tx) => {
+    const snap = await tx.get(roomDoc(roomId));
+    if (!snap.exists()) return "gone";
+    const room = snap.data() as Room;
+    const players = room.players || {};
+    if (players[player.uid]) return "joined";
+    if (room.status !== "waiting" || Object.keys(players).length >= room.maxPlayers) return "full";
+    const updates: Record<string, unknown> = { [`players.${player.uid}`]: player };
+    if (Object.keys(players).length + 1 >= room.maxPlayers) {
+      updates.status = "playing";
+      updates.startedAt = room.mode === "duel" ? Date.now() : null;
+      updates.turn = room.createdBy in players ? room.createdBy : player.uid;
+    }
+    tx.update(roomDoc(roomId), updates);
+    return "joined";
+  });
+}
+
+/** Le premier clic d'une manche est unique pour tous les joueurs (le premier arrivé gagne). */
+export async function claimFirstClick(roomId: string, round: number, fc: { x: number; y: number }): Promise<{ x: number; y: number }> {
+  return runTransaction(firestore, async (tx) => {
+    const snap = await tx.get(roomDoc(roomId));
+    if (!snap.exists()) return fc;
+    const room = snap.data() as Room;
+    if ((room.round ?? 0) !== round) return fc;
+    if (room.firstClick) return room.firstClick;
+    tx.update(roomDoc(roomId), { firstClick: fc, startedAt: room.startedAt || Date.now() });
+    return fc;
+  });
+}
+
+/** Termine la manche une seule fois (ignore si déjà finie ou si la manche a changé). */
+export async function finishRound(
+  roomId: string,
+  round: number,
+  data: { winner: string | null; endReason: RoomEndReason; surrenderedBy?: string },
+): Promise<boolean> {
+  return runTransaction(firestore, async (tx) => {
+    const snap = await tx.get(roomDoc(roomId));
+    if (!snap.exists()) return false;
+    const room = snap.data() as Room;
+    if ((room.round ?? 0) !== round || room.status !== "playing") return false;
+    tx.update(roomDoc(roomId), {
+      status: "finished",
+      winner: data.winner,
+      endReason: data.endReason,
+      surrenderedBy: data.surrenderedBy ?? null,
+      finishedAt: Date.now(),
+      rematchProposal: null,
+    });
+    return true;
+  });
+}
+
+/**
+ * Démarre une nouvelle manche (revanche, rejouer, room rouverte…).
+ * Nouveau seed, premier clic remis à zéro, états temps réel de l'ancienne manche effacés.
+ */
+export async function startNewRound(
+  roomId: string,
+  opts: { status: "playing" | "waiting"; removeUid?: string; gridConfig?: GridConfig; endlessLevel?: number },
+): Promise<void> {
+  await runTransaction(firestore, async (tx) => {
+    const snap = await tx.get(roomDoc(roomId));
+    if (!snap.exists()) return;
+    const room = snap.data() as Room;
+    const players = { ...(room.players || {}) };
+    if (opts.removeUid) delete players[opts.removeUid];
+    Object.keys(players).forEach((uid) => {
+      players[uid] = { ...players[uid], result: "playing", revealedCount: 0, score: players[uid].score ?? 0 };
+      delete players[uid].explodedCellId;
+    });
+    const uids = Object.keys(players);
+    const full = uids.length >= room.maxPlayers;
+    const status = opts.status === "playing" && (full || room.maxPlayers <= 1) ? "playing" : "waiting";
+    tx.update(roomDoc(roomId), {
+      players,
+      round: (room.round ?? 0) + 1,
+      seed: Math.floor(Math.random() * 2147483647),
+      status,
+      firstClick: null,
+      winner: null,
+      endReason: null,
+      surrenderedBy: null,
+      rematchProposal: null,
+      finishedAt: null,
+      startedAt: status === "playing" && room.mode === "duel" ? Date.now() : null,
+      turn: uids.includes(room.createdBy) ? room.createdBy : uids[0] ?? room.createdBy,
+      ...(opts.removeUid && room.createdBy === opts.removeUid && uids[0] ? { createdBy: uids[0] } : {}),
+      ...(opts.gridConfig ? { gridConfig: opts.gridConfig } : {}),
+      ...(opts.endlessLevel !== undefined ? { endlessLevel: opts.endlessLevel } : {}),
+    });
+  });
+  try { await remove(rtdbRef(rtdb, `liveRoom/${roomId}/state`)); } catch (e) { /* ignoré */ }
+}
+
+/** Marque le résultat d'un joueur comme comptabilisé pour cette manche. */
+export async function markRecorded(roomId: string, uid: string, round: number, result: string): Promise<void> {
+  await updateDoc(roomDoc(roomId), { [`players.${uid}.recordedRound`]: round, [`players.${uid}.result`]: result });
+}
+
+export async function updateBestEndless(uid: string, level: number): Promise<void> {
+  const ref = doc(firestore, "users", uid);
+  const snap = await getDoc(ref);
+  const best = (snap.data() as UserProfile | undefined)?.stats?.bestEndlessLevel ?? 0;
+  if (level > best) await updateDoc(ref, { "stats.bestEndlessLevel": level });
 }
 
 /* ================================================================

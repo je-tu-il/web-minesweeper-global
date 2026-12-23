@@ -73,6 +73,36 @@ const Admin = () => {
   const [tempMaxRooms, setTempMaxRooms] = useState("");
 
   const [globalMaxGames, setGlobalMaxGames] = useState(5);
+  const [search, setSearch] = useState("");
+
+  const toggleBan = async (u: UserProfile) => {
+    try {
+      if (u.isBanned || bannedUsernames.includes(u.username)) { await createOrUpdateProfile(u.uid, { isBanned: false }); toast.success(`${u.username} débanni.`); }
+      else { await createOrUpdateProfile(u.uid, { isBanned: true }); toast.success(`${u.username} banni.`); }
+      loadUsers();
+    } catch { toast.error("Action refusée (permissions ?)"); }
+  };
+
+  const toggleAdmin = async (u: UserProfile) => {
+    const next = u.role === "admin" ? "user" : "admin";
+    if (!confirm(`${next === "admin" ? "Donner" : "Retirer"} les droits admin à ${u.username} ?`)) return;
+    try { await createOrUpdateProfile(u.uid, { role: next }); loadUsers(); toast.success(`Rôle de ${u.username} : ${next}`); }
+    catch { toast.error("Action refusée (permissions ?)"); }
+  };
+
+  /** Supprime les rooms vides, terminées, ou en attente depuis plus de 24 h. */
+  const cleanRooms = async () => {
+    const now = Date.now();
+    const dead = rooms.filter((r) => Object.keys(r.players || {}).length === 0 || r.status === "finished"
+      || (r.status === "waiting" && now - (r.createdAt || 0) > 24 * 3600 * 1000)
+      || (r.status === "playing" && now - (r.createdAt || 0) > 7 * 24 * 3600 * 1000));
+    if (!dead.length) { toast.info("Rien à nettoyer."); return; }
+    if (!confirm(`Supprimer ${dead.length} partie(s) vides / terminées / abandonnées ?`)) return;
+    const res = await Promise.allSettled(dead.map((r) => deleteRoom(r.roomId)));
+    toast.success(`${res.filter((x) => x.status === "fulfilled").length} partie(s) supprimée(s).`);
+  };
+
+  const filteredUsers = users.filter((u) => !search.trim() || (u.username || "").toLowerCase().includes(search.trim().toLowerCase()) || u.uid.includes(search.trim()));
 
   // Subscribe to banned list and rooms
   useEffect(() => {
@@ -107,7 +137,8 @@ const Admin = () => {
     setIsAuthenticating(true);
     try {
       const realPassword = await getAdminPassword();
-      if (realPassword && password === realPassword) {
+      // Lecture autorisée uniquement aux comptes admin (règles Firestore) : sans mot de passe défini, le rôle suffit.
+      if ((realPassword && password === realPassword) || (realPassword === null && password.length === 0)) {
         setUnlocked(true);
         setError("");
         setAttempts(0);
@@ -126,7 +157,10 @@ const Admin = () => {
         }
       }
     } catch (err) {
-      setError("Erreur de connexion à la base de données");
+      const code = (err as { code?: string })?.code ?? "";
+      setError(code.includes("permission")
+        ? "Ce compte n'est pas administrateur. Connecte-toi avec le compte admin (rôle « admin »)."
+        : "Erreur de connexion à la base de données");
     } finally {
       setIsAuthenticating(false);
     }
@@ -273,16 +307,17 @@ const Admin = () => {
   // ── Password gate ──
   if (!unlocked) {
     return (
-      <main className="flex min-h-screen items-center justify-center bg-[#03070c]">
+      <main className="relative flex min-h-screen items-center justify-center bg-[#050911]">
         <div className="pointer-events-none fixed inset-0 bg-[radial-gradient(circle_at_20%_10%,rgba(34,211,238,0.12),transparent_28%)]" />
-        <div className="relative mx-4 w-full max-w-sm rounded-[2rem] border border-white/10 bg-slate-950/90 p-6 shadow-2xl backdrop-blur-xl">
+        <div className="tactical-grid-bg pointer-events-none fixed inset-0 opacity-60" />
+        <div className="tactical-panel relative mx-4 w-full max-w-sm rounded-[1.75rem] p-6">
           <div className="mb-5 flex items-center gap-3">
             <div className="grid h-12 w-12 place-items-center rounded-xl bg-amber-300/15 text-amber-300">
-              <Lock className="h-6 w-6" />
+              <Lock className="h-6 w-6" aria-hidden="true" />
             </div>
             <div>
-              <h1 className="text-xl font-bold text-white">Admin</h1>
-              <p className="text-sm text-slate-500">Accès restreint</p>
+              <h1 className="font-display text-xl text-white">Admin</h1>
+              <p className="text-sm text-slate-400">Accès restreint</p>
             </div>
           </div>
 
@@ -295,13 +330,15 @@ const Admin = () => {
             onKeyDown={(e) => e.key === "Enter" && handleLogin()}
             type="password"
             placeholder="Mot de passe"
-            className="w-full rounded-xl border border-white/10 bg-black/40 px-4 py-3 text-white outline-none transition focus:border-amber-300/40"
+            aria-label="Mot de passe administrateur"
+            className="w-full rounded-xl border border-white/15 bg-black/50 px-4 py-3 text-white outline-none transition focus:border-amber-300/50"
             autoFocus
           />
 
-          {error && <p className="mt-2 text-sm text-red-400">{error}</p>}
+          {error && <p role="alert" className="mt-2 text-sm text-red-400">{error}</p>}
 
           <button
+            type="button"
             onClick={handleLogin}
             disabled={isAuthenticating || !!lockedUntil}
             className="mt-6 flex w-full items-center justify-center gap-2 rounded-xl bg-cyan-300 py-3 font-bold text-slate-950 transition hover:bg-cyan-200 disabled:opacity-50"
@@ -309,8 +346,8 @@ const Admin = () => {
             {lockedUntil ? `Bloqué (${Math.ceil((lockedUntil - Date.now()) / 1000)}s)` : isAuthenticating ? "Vérification..." : "Accéder"}
           </button>
 
-          <Link to="/" className="mt-4 flex items-center justify-center gap-1.5 text-sm text-slate-500 transition hover:text-slate-300">
-            <ArrowLeft className="h-3 w-3" />
+          <Link to="/" className="mt-4 flex items-center justify-center gap-1.5 text-sm text-slate-400 transition hover:text-cyan-300">
+            <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
             Retour au jeu
           </Link>
         </div>
@@ -320,23 +357,24 @@ const Admin = () => {
 
   // ── Admin dashboard ──
   return (
-    <main className="min-h-screen bg-[#03070c] text-slate-100 pb-16">
+    <main className="relative min-h-screen bg-[#050911] pb-16 text-slate-100">
       <div className="pointer-events-none fixed inset-0 bg-[radial-gradient(circle_at_20%_10%,rgba(245,158,11,0.12),transparent_28%)]" />
+      <div className="tactical-grid-bg pointer-events-none fixed inset-0 opacity-60" />
 
       <div className="relative mx-auto max-w-6xl px-4 py-6 sm:px-6">
         <header className="mb-6 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <div className="grid h-10 w-10 place-items-center rounded-xl bg-amber-300 text-slate-950">
-              <Shield className="h-5 w-5" />
+              <Shield className="h-5 w-5" aria-hidden="true" />
             </div>
-            <h1 className="text-2xl font-bold text-white">Dashboard Admin</h1>
+            <h1 className="font-display text-2xl text-white">Dashboard Admin</h1>
           </div>
           <div className="flex gap-2">
             <Link
               to="/"
-              className="flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-4 py-2 text-sm text-slate-400 transition hover:bg-white/10"
+              className="flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.05] px-4 py-2 text-sm text-slate-300 transition hover:bg-white/10 hover:text-white"
             >
-              <ArrowLeft className="h-4 w-4" />
+              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
               Retour au jeu
             </Link>
           </div>
@@ -436,6 +474,12 @@ const Admin = () => {
                 <span className="rounded-full bg-white/10 px-2 py-0.5 text-xs text-slate-400">{users.length}</span>
               </div>
               
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Rechercher un joueur (pseudo ou UID)…"
+                className="w-full rounded-xl border border-white/10 bg-black/40 px-4 py-2 text-sm text-white outline-none focus:border-cyan-300/40"
+              />
               {selectedUsers.length > 0 && (
                 <div className="flex flex-wrap items-center gap-2 p-3 rounded-2xl border border-cyan-400/20 bg-cyan-400/5">
                   <span className="text-xs text-slate-400">{selectedUsers.length} sélectionné(s) :</span>
@@ -479,10 +523,10 @@ const Admin = () => {
                       <span className="text-center">Ratio</span>
                       <span className="text-center"></span>
                     </div>
-                    {users.map((u) => {
+                    {filteredUsers.map((u) => {
                       const total = (u.stats?.totalWins || 0) + (u.stats?.totalLosses || 0);
                       const rate = total > 0 ? Math.round(((u.stats?.totalWins || 0) / total) * 100) : 0;
-                      const isBanned = bannedUsernames.includes(u.username);
+                      const isBanned = !!u.isBanned || bannedUsernames.includes(u.username);
                       const isSelected = selectedUsers.includes(u.uid);
                       
                       return (
@@ -523,6 +567,20 @@ const Admin = () => {
                               <Edit2 className="h-3.5 w-3.5" />
                             </button>
                             <button
+                              onClick={() => toggleBan(u)}
+                              className={`rounded p-1 transition hover:bg-white/10 ${isBanned ? "text-red-400" : "text-slate-500 hover:text-red-400"}`}
+                              title={isBanned ? "Débannir" : "Bannir"}
+                            >
+                              <UserX className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              onClick={() => toggleAdmin(u)}
+                              className={`rounded p-1 transition hover:bg-white/10 ${u.role === "admin" ? "text-amber-300" : "text-slate-500 hover:text-amber-300"}`}
+                              title={u.role === "admin" ? "Retirer admin" : "Rendre admin"}
+                            >
+                              <Shield className="h-3.5 w-3.5" />
+                            </button>
+                            <button
                               onClick={() => handleResetStats(u.uid)}
                               className="rounded p-1 text-slate-500 hover:bg-white/10 hover:text-amber-400 transition"
                               title="Réinitialiser les stats"
@@ -545,6 +603,9 @@ const Admin = () => {
           <div className="mb-4 flex items-center gap-3">
             <h2 className="text-xl font-bold">Parties en cours</h2>
             <span className="rounded-full bg-white/10 px-2 py-0.5 text-xs text-slate-400">{rooms.length}</span>
+            <button onClick={cleanRooms} className="ml-auto rounded-lg bg-red-400/15 px-3 py-1.5 text-xs font-bold text-red-300 transition hover:bg-red-400/25">
+              🧹 Nettoyer les parties mortes
+            </button>
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -585,20 +646,27 @@ const Admin = () => {
 
       {/* Precise Editor Drawer/Modal */}
       {editingUser && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-sm p-4">
-          <div className="relative w-full max-w-2xl rounded-[2rem] border border-white/10 bg-slate-950 p-6 shadow-2xl flex flex-col max-h-[90vh] overflow-hidden">
-            <div className="flex items-center justify-between border-b border-white/5 pb-4 mb-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="admin-editor-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-sm p-4"
+        >
+          <div className="relative flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-[1.75rem] border border-white/15 bg-slate-950 p-6 shadow-2xl">
+            <div className="mb-4 flex items-center justify-between border-b border-white/10 pb-4">
               <div className="flex items-center gap-2">
-                <Edit2 className="h-5 w-5 text-cyan-300" />
-                <h2 className="text-lg font-bold text-white">
+                <Edit2 className="h-5 w-5 text-cyan-300" aria-hidden="true" />
+                <h2 id="admin-editor-title" className="font-display text-lg text-white">
                   Éditeur Précis : {editingUser.username || "Sans pseudo"}
                 </h2>
               </div>
               <button
+                type="button"
                 onClick={() => setEditingUser(null)}
-                className="rounded-lg p-1 text-slate-400 hover:bg-white/10 hover:text-white transition"
+                className="rounded-lg p-1 text-slate-400 transition hover:bg-white/10 hover:text-white"
+                aria-label="Fermer l'éditeur"
               >
-                <X className="h-5 w-5" />
+                <X className="h-5 w-5" aria-hidden="true" />
               </button>
             </div>
 

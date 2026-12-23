@@ -322,3 +322,70 @@ export const resultLabel = (result: GameResult): string =>
   result === "playing" ? "En cours" : result === "won" ? "Victoire" : "Défaite";
 
 
+
+/* ── Synchronisation multijoueur ── */
+
+/** Génère la grille à partir du premier clic (déterministe : même seed + même clic = même grille), en gardant les marques. */
+export const generateFromFirstClick = (state: GameState, fc: { x: number; y: number }): GameState => {
+  if (state.firstClickDone) return state;
+  const seed = state.seed ?? 0;
+  const marks = new Map(state.cells.map((c) => [c.id, c.mark]));
+  const board = state.config.pureLogic
+    ? generatePureLogicBoard(state.config, fc.x, fc.y, seed)
+    : generateSafeBoardSeeded(createEmptyGame(state.config), fc.x, fc.y, seed);
+  return {
+    ...state,
+    firstClickDone: true,
+    cells: board.cells.map((c) => ({ ...c, status: "hidden" as const, mark: marks.get(c.id) ?? null })),
+  };
+};
+
+/** Fusionne des états synchronisés (cases révélées / drapeaux) dans la grille locale. Idempotent. */
+export const applySyncStates = (
+  state: GameState,
+  states: Array<{ revealedCells?: string[]; flaggedCells?: string[]; questionCells?: string[]; explodedCellId?: string }>,
+  opts: { clearMarks?: boolean; explodedLoses?: boolean } = {},
+): GameState => {
+  if (!states.length || !state.firstClickDone) return state;
+  const revealed = new Set<string>(), flagged = new Set<string>(), question = new Set<string>();
+  let exploded: string | undefined;
+  for (const s of states) {
+    s.revealedCells?.forEach((c) => revealed.add(c));
+    s.flaggedCells?.forEach((c) => flagged.add(c));
+    s.questionCells?.forEach((c) => question.add(c));
+    if (s.explodedCellId) exploded = s.explodedCellId;
+  }
+  let changed = false;
+  const cells = state.cells.map((c) => {
+    let status = c.status, mark = c.mark;
+    if (revealed.has(c.id) && status !== "revealed") status = "revealed";
+    if (status === "hidden") {
+      if (flagged.has(c.id)) mark = "flag";
+      else if (question.has(c.id)) mark = "question";
+      else if (opts.clearMarks) mark = null;
+    }
+    if (status !== c.status || mark !== c.mark) { changed = true; return { ...c, status, mark }; }
+    return c;
+  });
+  if (opts.explodedLoses && exploded) return endGameReveal({ ...state, cells, explodedCellId: exploded }, false);
+  if (!changed) return state;
+  const won = cells.filter((c) => !c.hasMine).every((c) => c.status === "revealed");
+  return { ...state, cells, result: won && state.result === "playing" ? "won" : state.result };
+};
+
+/** Fin de partie : révèle les mines (en gardant les drapeaux bien placés). */
+export const endGameReveal = (state: GameState, won: boolean): GameState => ({
+  ...state,
+  result: won ? "won" : "lost",
+  cells: state.cells.map((c) =>
+    c.hasMine ? { ...c, status: "revealed" as const, mark: c.mark === "flag" ? "flag" : null } : c,
+  ),
+});
+
+/** Vrai si la case touche une case déjà révélée (mode pure logique : interdit de jouer « au hasard »). */
+export const touchesRevealed = (state: GameState, id: string): boolean => {
+  const cell = state.cells.find((c) => c.id === id);
+  if (!cell) return false;
+  const ids = new Set(neighbors(cell.x, cell.y, state.config));
+  return state.cells.some((c) => ids.has(c.id) && c.status === "revealed");
+};

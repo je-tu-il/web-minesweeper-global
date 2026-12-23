@@ -20,18 +20,18 @@ export function MiniBoard({ config, revealedCells, flaggedCells, explodedCellId 
   const revealedSet = useMemo(() => new Set(revealedCells), [revealedCells]);
   const flaggedSet = useMemo(() => new Set(flaggedCells), [flaggedCells]);
 
-  // Adapter la taille des pixels en fonction de la grille
   const px = config.width <= 10 ? 12 : config.width <= 20 ? 8 : 4;
 
   return (
     <div
-      className="overflow-hidden rounded-lg border border-white/10 bg-slate-900 shadow-inner transition-all duration-300"
+      role="img"
+      aria-label={`Mini-plateau ${config.width} par ${config.height} : ${revealedCells.length} cases révélées, ${flaggedCells.length} drapeaux`}
+      className="overflow-hidden rounded-xl border border-white/10 bg-slate-950 p-1.5 shadow-inner transition-all duration-300"
       style={{
         display: "grid",
         gridTemplateColumns: `repeat(${config.width}, ${px}px)`,
         gap: "1px",
         width: "fit-content",
-        padding: "4px",
       }}
     >
       {cells.map((id) => {
@@ -39,15 +39,15 @@ export function MiniBoard({ config, revealedCells, flaggedCells, explodedCellId 
         const isFlagged = flaggedSet.has(id);
         const isExploded = explodedCellId === id;
 
-        let bg = "bg-[#5a5a5a]"; // Hidden
-        if (isExploded) bg = "bg-red-600";
-        else if (isRevealed) bg = "bg-[#2a2a2a]"; // Revealed (safe)
-        else if (isFlagged) bg = "bg-red-400"; // Flag
+        let bg = "bg-slate-600/80";
+        if (isExploded) bg = "bg-red-500";
+        else if (isRevealed) bg = "bg-slate-900";
+        else if (isFlagged) bg = "bg-amber-400";
 
         return (
           <div
             key={id}
-            className={`${bg}`}
+            className={`rounded-[1px] ${bg}`}
             style={{ width: px, height: px }}
           />
         );

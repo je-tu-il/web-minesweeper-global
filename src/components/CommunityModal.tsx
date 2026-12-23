@@ -2,14 +2,8 @@ import { useState, useEffect, useMemo } from "react";
 import { getAllUsers } from "@/lib/firestore";
 import { useAuth } from "@/contexts/AuthContext";
 import type { UserProfile } from "@/types";
-import { Trophy, X, Crown, Medal, Award, Users } from "lucide-react";
+import { X, Crown, Medal, Award, Users } from "lucide-react";
 import { Link } from "react-router-dom";
-
-/* ═══════════════════════════════════════════════════════════
-   CommunityModal – Ranked leaderboard of all registered
-   players, sorted by win-rate.
-   Gold / Silver / Bronze styling for top-3.
-   ═══════════════════════════════════════════════════════════ */
 
 interface CommunityModalProps {
   open: boolean;
@@ -35,7 +29,6 @@ export function CommunityModal({ open, onClose }: CommunityModalProps) {
       .finally(() => setLoading(false));
   }, [open]);
 
-  /* Sort: win-rate DESC, then total wins DESC */
   const ranked = useMemo(() => {
     return users
       .filter((u) => u.username)
@@ -52,38 +45,46 @@ export function CommunityModal({ open, onClose }: CommunityModalProps) {
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" onClick={onClose}>
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="community-modal-title"
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
+      onClick={onClose}
+    >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="relative flex w-full max-w-lg flex-col overflow-hidden rounded-[2rem] border border-white/10 bg-[#070e1c]/95 shadow-2xl shadow-black/60 backdrop-blur-xl max-h-[85vh]"
+        className="relative flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-[1.75rem] border border-white/15 bg-[#070e1c]/95 shadow-2xl shadow-black/60 backdrop-blur-xl"
       >
-        {/* Header */}
-        <div className="flex items-center justify-between border-b border-white/[0.06] px-6 py-4">
+        <div className="flex items-center justify-between border-b border-white/[0.08] px-6 py-4">
           <div className="flex items-center gap-3">
             <div className="grid h-10 w-10 place-items-center rounded-xl bg-amber-300/15 text-amber-300">
-              <Users className="h-5 w-5" />
+              <Users className="h-5 w-5" aria-hidden="true" />
             </div>
             <div>
-              <h2 className="text-lg font-bold text-white">Communauté</h2>
-              <p className="text-xs text-slate-500">Classement par taux de victoire</p>
+              <h2 id="community-modal-title" className="font-display text-lg tracking-wide text-white">
+                Communauté
+              </h2>
+              <p className="text-xs text-slate-400">Classement par taux de victoire</p>
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="rounded-lg p-1.5 text-slate-500 transition hover:bg-white/10 hover:text-white"
+            className="rounded-lg p-1.5 text-slate-400 transition hover:bg-white/10 hover:text-white"
+            aria-label="Fermer la fenêtre"
           >
-            <X className="h-5 w-5" />
+            <X className="h-5 w-5" aria-hidden="true" />
           </button>
         </div>
 
-        {/* Body */}
-        <div className="flex-1 overflow-y-auto px-4 py-4 scrollbar-thin">
+        <div className="flex-1 overflow-y-auto px-4 py-4">
           {loading ? (
             <div className="flex items-center justify-center py-16">
               <div className="h-7 w-7 animate-spin rounded-full border-2 border-cyan-300 border-t-transparent" />
             </div>
           ) : ranked.length === 0 ? (
-            <p className="py-12 text-center text-sm text-slate-600">Aucun joueur inscrit pour le moment.</p>
+            <p className="py-12 text-center text-sm text-slate-400">Aucun joueur inscrit pour le moment.</p>
           ) : (
             <div className="space-y-1.5">
               {ranked.map((player, idx) => {
@@ -101,22 +102,18 @@ export function CommunityModal({ open, onClose }: CommunityModalProps) {
                       medal
                         ? `${medal.bg} hover:brightness-110`
                         : isMe
-                        ? "border-cyan-400/20 bg-cyan-400/[0.06] hover:bg-cyan-400/10"
-                        : "border-white/[0.04] bg-white/[0.02] hover:bg-white/[0.05]"
+                        ? "border-cyan-400/25 bg-cyan-400/[0.08] hover:bg-cyan-400/15"
+                        : "border-white/[0.06] bg-white/[0.02] hover:bg-white/[0.06]"
                     }`}
                   >
-                    {/* Rank badge */}
                     <div
                       className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg text-xs font-black ${
-                        medal
-                          ? `${medal.text} bg-white/[0.06]`
-                          : "bg-white/[0.04] text-slate-500"
+                        medal ? `${medal.text} bg-white/[0.08]` : "bg-white/[0.05] text-slate-400"
                       }`}
                     >
-                      {MedalIcon ? <MedalIcon className="h-4 w-4" /> : `#${idx + 1}`}
+                      {MedalIcon ? <MedalIcon className="h-4 w-4" aria-hidden="true" /> : `#${idx + 1}`}
                     </div>
 
-                    {/* Avatar */}
                     <div
                       className={`grid h-9 w-9 shrink-0 place-items-center overflow-hidden rounded-full ring-2 ${
                         medal ? medal.ring : "ring-white/10"
@@ -129,39 +126,37 @@ export function CommunityModal({ open, onClose }: CommunityModalProps) {
                       )}
                     </div>
 
-                    {/* Info */}
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5">
                         <span className={`truncate text-sm font-semibold ${medal ? medal.text : "text-white"}`}>
                           {player.username}
                         </span>
                         {isMe && (
-                          <span className="rounded bg-cyan-400/15 px-1.5 py-0.5 text-[9px] font-bold text-cyan-300">
+                          <span className="rounded bg-cyan-400/20 px-1.5 py-0.5 text-[9px] font-bold text-cyan-200">
                             VOUS
                           </span>
                         )}
                       </div>
-                      <div className="mt-0.5 flex items-center gap-3 text-[11px] text-slate-500">
+                      <div className="mt-0.5 flex items-center gap-3 font-mono text-[11px] text-slate-400">
                         <span>
-                          <span className="text-emerald-400">{player.w}W</span>
+                          <span className="text-emerald-300">{player.w}W</span>
                           {" / "}
-                          <span className="text-red-400">{player.l}L</span>
+                          <span className="text-red-300">{player.l}L</span>
                         </span>
-                        <span>·</span>
+                        <span aria-hidden="true">·</span>
                         <span>{player.total} parties</span>
                       </div>
                     </div>
 
-                    {/* Win rate */}
-                    <div className="flex flex-col items-end shrink-0">
+                    <div className="flex shrink-0 flex-col items-end">
                       <span
-                        className={`text-lg font-black tabular-nums ${
+                        className={`font-mono text-lg font-black tabular-nums ${
                           medal ? medal.text : player.rate >= 0.6 ? "text-emerald-300" : "text-amber-200"
                         }`}
                       >
                         {rateStr}%
                       </span>
-                      <span className="text-[9px] text-slate-600">win rate</span>
+                      <span className="text-[10px] uppercase tracking-wider text-slate-400">win rate</span>
                     </div>
                   </Link>
                 );
